@@ -14,6 +14,8 @@ python main.py --sim          # simulated stage, sample and DAQ (works on a Mac)
 python main.py --theme dark   # dark color scheme
 ```
 
+Default speed: 4 mm stroke in 2 s (3200 steps/s, 2 mm/s). See ANALYSIS.md before relying on it.
+
 Requires Python 3.8+, numpy, matplotlib, pyserial, and nidaqmx (lab PC only).
 
 ## Using it

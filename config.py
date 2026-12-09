@@ -38,14 +38,15 @@ ABSOLUTE_MAX_FORCE_G = 4000.0
 # --- Default Reverse Protocol Parameters ---
 DEFAULT_HOME_STEPS = 1000       # 0.625 mm unloaded baseline
 DEFAULT_STROKE_MM = 4.0         # 6400 steps -> Farthest = 7400 steps
-DEFAULT_STROKE_TIME_S = 4.0     # 1600 steps/s
-DEFAULT_DWELL_TIME_S = 4.0
+DEFAULT_STROKE_TIME_S = 2.0     # 3200 steps/s = 2.0 mm/s (2x the original 1600 steps/s)
+DEFAULT_DWELL_TIME_S = 2.0      # time per move; <= travel time, so no hold (same shape as before)
 DEFAULT_CYCLES = 5
 
 # --- Software-only tuning (new; safe to adjust, no hardware re-verification) ---
 # How often the force is checked while COM4 is kept quiet during a move.
-# 50 ms = 0.08 mm of travel at the default 1600 steps/s (was 100 ms).
-SAFETY_POLL_S = 0.050
+# 25 ms = 0.05 mm of travel at the default 3200 steps/s (2.0 mm/s), i.e. the
+# same distance between checks as 50 ms at the old 1600 steps/s.
+SAFETY_POLL_S = 0.025
 # Extra settle time added to every computed travel time (same as before).
 TRAVEL_BUFFER_S = 0.35
 # Tolerance used before START to decide "at Farthest". Was a hard-coded 40.

@@ -258,3 +258,68 @@ def test_export(tmp_path):
     assert "loading_stiffness_mean_g_mm" in open(meta_path).read()
     full = list(csv.reader(open(full_path)))
     assert len(full) > 10 * len(rows) / 2   # ~1 kHz vs ~20 Hz
+
+
+# ------------------------------------------------------- 2x speed defaults (v3.1)
+def test_default_speed_is_doubled_and_within_limits():
+    stroke, far, speed = ReverseCycleEngine.derive(
+        config.DEFAULT_HOME_STEPS, config.DEFAULT_STROKE_MM, config.DEFAULT_STROKE_TIME_S)
+    assert speed == 3200                       # 2x the original 1600 steps/s
+    assert speed <= config.MAX_SAFE_SPEED_STEPS_S
+    # distance travelled between force checks stays at 0.05 mm
+    assert speed * config.SAFETY_POLL_S / config.STEPS_PER_MM == pytest.approx(0.05)
+
+
+def test_full_default_protocol_at_2x_speed():
+    world = SimWorld(contact_steps=1600, stiffness_g_per_mm=150.0)
+    motor, daq = SimMotor(world, fast=True), SimDAQ(world)
+    state = ReverseSystemState()
+    eng = ReverseCycleEngine(state, motor, daq, log_callback=lambda m: None)
+    eng.apply_parameters(config.DEFAULT_HOME_STEPS, config.DEFAULT_STROKE_MM,
+                         config.DEFAULT_STROKE_TIME_S, config.DEFAULT_DWELL_TIME_S, 1,
+                         config.DEFAULT_FORCE_CUTOFF_G, True)
+    eng.move_to_farthest_start()
+    t0 = time.monotonic()
+    m = eng.run_reverse_cycles()
+    assert world.interrupted_moves == 0
+    assert m["loading_stiffness_g_mm"] == pytest.approx(150.0, rel=0.08)
+    # one cycle = 2 moves of (2.0 s travel + 0.35 s buffer) plus the auto-unload
+    assert time.monotonic() - t0 < 2 * 2.35 + 3.5
+
+
+def test_overload_overshoot_bounded_at_2x_speed():
+    # stiff sample (1000 g/mm) at 2 mm/s: the stop must come within ~0.05 mm of the cutoff
+    world = SimWorld(contact_steps=1600, stiffness_g_per_mm=1000.0)
+    motor, daq = SimMotor(world, fast=True), SimDAQ(world)
+    state = ReverseSystemState()
+    eng = ReverseCycleEngine(state, motor, daq, log_callback=lambda m: None)
+    eng.apply_parameters(1000, 4.0, 2.0, 2.0, 1, 500.0, True)
+    stopped_at = []
+    orig_halt = motor.halt
+
+    def spy_halt():
+        stopped_at.append(world.pos_at(time.monotonic()))
+        return orig_halt()
+
+    motor.halt = spy_halt
+    with pytest.raises(ForceOverloadError):
+        eng.move_to_farthest_start()
+    force_at_stop = 1000.0 * (stopped_at[0] - 1600) / config.STEPS_PER_MM
+    assert force_at_stop < 500.0 + 1000.0 * 0.08   # cutoff + <0.08 mm of travel
+
+
+def test_settings_migration_applies_new_defaults(tmp_path):
+    import json
+    import types
+    dashboard = pytest.importorskip("dashboard")
+    p = tmp_path / "s.json"
+    p.write_text(json.dumps({"stroke_time_s": "4.0", "dwell_time_s": "4.0",
+                             "sample_name": "SAMPLE", "cycles": "7"}))
+    data = dashboard.ReverseIndenterDashboard._load_settings(
+        types.SimpleNamespace(settings_path=str(p)))
+    assert "stroke_time_s" not in data and "dwell_time_s" not in data
+    assert "sample_name" not in data and data["cycles"] == "7"
+    p.write_text(json.dumps({"version": 2, "stroke_time_s": "3.0", "sample_name": "Mine"}))
+    data = dashboard.ReverseIndenterDashboard._load_settings(
+        types.SimpleNamespace(settings_path=str(p)))
+    assert data["stroke_time_s"] == "3.0" and data["sample_name"] == "Mine"
