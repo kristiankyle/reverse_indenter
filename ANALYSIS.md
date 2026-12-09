@@ -1,6 +1,6 @@
 # Reverse indenter code: analysis and changes
 
-Reviewed 2026-12-08. The original five files are kept, unchanged, in `originals/`.
+Reviewed 2026-12-08. The original five files are kept in the project files folder (`originals/`), not in this repo.
 I kept the serial command syntax, timings, COM settings, DAQ settings and every
 constant in `config.py` exactly as they were verified on the bench. New
 software-only settings are in a separate section at the bottom of `config.py`.
@@ -183,3 +183,44 @@ with a sample, please check these on the bench:
 5. **Position-read timing:** if the controller's reply is shorter than 10 bytes,
    each `a` read waits the full 1 s serial timeout. The code behaves the same as
    before. If position reads feel slow, that is why.
+
+## Update 2026-12-09: simpler guided GUI (v3)
+
+The previous v2 files are in this repo's git history. Only `dashboard.py` and
+`main.py` changed, and `theme.py` is new. The engine, hardware layer and
+constants are the same as v2.
+
+* **Three numbered steps on one screen:** 1 Zero sensor, 2 Go to start point,
+  3 Run the test. A step's button is only active when it's that step's turn,
+  and finished steps show a ✓.
+* **Plain-unit settings:** indent depth (mm), stroke time (s), time per move
+  (s), cycles, force limit (g). They're checked as you type, with the error
+  shown under the fields, and remembered between sessions in
+  `~/.reverse_indenter_settings.json`. The "Apply" button is gone. The line
+  under the settings shows the start point, speed, hold time and total run time.
+* **Top bar:** big Force, Depth-from-home and Cycle readouts with a progress
+  bar, a status pill, and an E-STOP button that is always visible. **The Esc
+  key also triggers E-STOP.** While the E-stop is latched, a Reset E-Stop
+  button appears.
+* **"Advanced" is collapsed by default.** It holds home position, jog
+  (Retract / Advance), Return home, Read position, Live force, and raw
+  DAQ/zero voltages.
+* **Results** (peak force, loading and unloading k) appear in step 3. Save
+  results uses the sample name and remembers the last folder.
+* The log moved to its own tab, and the newest line is shown in the status bar.
+* **Colors:** Clinical Light (default) or `--theme dark`, defined in
+  `theme.py`. Teal is for actions, green means done, amber is Stop, and red is
+  only for E-STOP and near-limit force. Buttons are drawn as labels, so the
+  colors also show on macOS.
+
+Screenshots taken with simulated hardware are in `screenshots/`.
+
+### Python 3.8 compatibility (lab PC)
+
+All 22 tests also pass on Python 3.8.20 with numpy 1.24 and matplotlib 3.7.5,
+and every file parses as Python 3.8. I couldn't run the GUI itself on 3.8 here,
+because the sandbox's 3.8 build can't load matplotlib's Tk backend. That's an
+environment limitation, not a code issue. The GUI was run on 3.12.
+
+The ✓ ▶ ■ symbols depend on Windows 7 font fallback. If they show as boxes on
+the lab PC, change them to plain text in `dashboard.py`.

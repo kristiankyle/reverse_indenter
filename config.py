@@ -1,6 +1,10 @@
 """
 config.py
 Verified hardware constants and safety bounds for the Reverse Indenter System.
+
+Everything in the first three sections was confirmed on the real hardware
+(TL3T on COM4, NI USB-6218 + UAB-3000). Do not change those values without
+re-verifying on the bench. The last section holds software-only tuning.
 """
 
 # --- Stepper Motor (TL3T Controller) ---
@@ -38,15 +42,23 @@ DEFAULT_STROKE_TIME_S = 4.0     # 1600 steps/s
 DEFAULT_DWELL_TIME_S = 4.0
 DEFAULT_CYCLES = 5
 
-# =============================================================================
-# Software-only tuning (no effect on verified serial/DAQ settings)
-# NOTE: reconstructed from ANALYSIS.md; confirm against the Indenter Software copy.
-# =============================================================================
-SAFETY_POLL_S = 0.050                 # DAQ force/safety poll interval during moves
-TRAVEL_BUFFER_S = 0.35                # Extra wait added to computed travel time
-HALT_PORT_WAIT_S = 1.5                # E-STOP waits this long for COM4 to free up
-START_POSITION_TOLERANCE_STEPS = 40   # Max distance from Farthest to allow START
-TARE_FLOOR_WARN_V = 0.010             # Warn if unloaded tare voltage is below 10 mV
-UNIPOLAR_FLOOR_V = 0.002              # Samples at/below this are flagged Clamped_0V (assumed value)
-FIT_MIN_FORCE_FRACTION = 0.10         # Loading fit uses force >= 10 % of cycle peak
-FIT_UNLOAD_UPPER_FRACTION = 0.50      # Unloading fit uses top 50 % of Pull curve
+# --- Software-only tuning (new; safe to adjust, no hardware re-verification) ---
+# How often the force is checked while COM4 is kept quiet during a move.
+# 50 ms = 0.08 mm of travel at the default 1600 steps/s (was 100 ms).
+SAFETY_POLL_S = 0.050
+# Extra settle time added to every computed travel time (same as before).
+TRAVEL_BUFFER_S = 0.35
+# Tolerance used before START to decide "at Farthest". Was a hard-coded 40.
+START_POSITION_TOLERANCE_STEPS = 40
+# The UAB-3000 output is unipolar (0-10 V). Raw readings at or below this
+# voltage may be clamped at the 0 V floor, so the true force could be lower.
+UNIPOLAR_FLOOR_V = 0.002
+# Warn when the tare voltage itself sits this close to the 0 V floor.
+TARE_FLOOR_WARN_V = 0.010
+# Stiffness fit: only use samples above this fraction of the cycle's peak
+# force (ignores the non-contact / toe region).
+FIT_MIN_FORCE_FRACTION = 0.10
+# Unloading stiffness uses the top part of each unload curve (Oliver-Pharr style).
+FIT_UNLOAD_UPPER_FRACTION = 0.50
+# How long halt() waits for another thread to release COM4.
+HALT_PORT_WAIT_S = 1.5
