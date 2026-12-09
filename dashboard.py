@@ -37,6 +37,10 @@ from hardware import ForceDAQ, MotorDriver
 from theme import FONT, MONO, THEMES
 
 SETTINGS_PATH = os.path.join(os.path.expanduser("~"), ".reverse_indenter_settings.json")
+# v2: default speed doubled (stroke time 4 s -> 2 s) and default sample name changed.
+# Settings saved by an older version drop those keys so the new defaults apply.
+SETTINGS_VERSION = 2
+DEFAULT_SAMPLE_NAME = "BioDesign Sample"
 
 
 # =============================================================================
@@ -191,7 +195,7 @@ class ReverseIndenterDashboard:
         self.var_cycles = tk.StringVar(value=str(s.get("cycles", config.DEFAULT_CYCLES)))
         self.var_cutoff = tk.StringVar(value=str(s.get("force_cutoff_g", config.DEFAULT_FORCE_CUTOFF_G)))
         self.var_auto_home = tk.BooleanVar(value=bool(s.get("auto_return_home", True)))
-        self.var_sample = tk.StringVar(value=str(s.get("sample_name", "SAMPLE")))
+        self.var_sample = tk.StringVar(value=str(s.get("sample_name", DEFAULT_SAMPLE_NAME)))
         self.var_jog = tk.StringVar(value=str(s.get("jog_steps", 400)))
         self._last_dir = s.get("last_dir", os.path.expanduser("~"))
         for v in (self.var_home, self.var_stroke_mm, self.var_stroke_time, self.var_dwell_time,
@@ -202,12 +206,21 @@ class ReverseIndenterDashboard:
     def _load_settings(self) -> dict:
         try:
             with open(self.settings_path, "r", encoding="utf-8") as fh:
-                return json.load(fh)
+                data = json.load(fh)
         except Exception:  # noqa: BLE001 - first run or unreadable file
             return {}
+        if not isinstance(data, dict):
+            return {}
+        if data.get("version", 1) < SETTINGS_VERSION:
+            for key in ("stroke_time_s", "dwell_time_s"):
+                data.pop(key, None)
+            if data.get("sample_name") in (None, "", "SAMPLE"):
+                data.pop("sample_name", None)
+        return data
 
     def _save_settings(self) -> None:
         data = {
+            "version": SETTINGS_VERSION,
             "home_steps": self.var_home.get(), "stroke_mm": self.var_stroke_mm.get(),
             "stroke_time_s": self.var_stroke_time.get(), "dwell_time_s": self.var_dwell_time.get(),
             "cycles": self.var_cycles.get(), "force_cutoff_g": self.var_cutoff.get(),
@@ -618,7 +631,8 @@ class ReverseIndenterDashboard:
     def _on_export(self) -> None:
         if self.state.is_busy or not self.state.time_s:
             return
-        name = "".join(ch for ch in self.var_sample.get().strip() if ch.isalnum() or ch in "-_") or "SAMPLE"
+        name = "_".join(self.var_sample.get().split())   # "BioDesign Sample" -> "BioDesign_Sample"
+        name = "".join(ch for ch in name if ch.isalnum() or ch in "-_") or "BioDesign_Sample"
         chosen = filedialog.asksaveasfilename(
             parent=self.root, title="Save results",
             initialdir=self._last_dir,

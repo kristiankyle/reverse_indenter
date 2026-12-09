@@ -224,3 +224,48 @@ environment limitation, not a code issue. The GUI was run on 3.12.
 
 The ✓ ▶ ■ symbols depend on Windows 7 font fallback. If they show as boxes on
 the lab PC, change them to plain text in `dashboard.py`.
+
+## Update 2026-12-09: 2x motor speed (v3.1)
+
+**Request:** run the indenter motor at twice its current speed.
+
+**Feasibility:** yes, within the software limits, but not yet proven on the
+bench.
+* The old default was a 4 mm stroke in 4 s, which is 1600 steps/s (1.0 mm/s).
+  Doubling it gives **3200 steps/s (2.0 mm/s)**. That is half of
+  `MAX_SAFE_SPEED_STEPS_S` (6400). The 6400 cap was a software choice meant to
+  avoid stalls. The Gemini chat only shows the motor running at 1600 steps/s or
+  slower, so **3200 steps/s has never been run on the real TL3T and motor**.
+* The serial commands and timing don't change. `@0SI3200,` and
+  `@0SI3200,3200,3200` use the same verified syntax.
+* **Safety:** at 2 mm/s the tip travels twice as far between force checks. To
+  keep the same 0.05 mm of travel between checks, `SAFETY_POLL_S` went from
+  50 ms to 25 ms. A simulated stiff sample (1000 g/mm, 500 g cutoff) stops
+  within 0.08 mm of the cutoff.
+* **Accuracy:** the position during a move is still estimated. Any acceleration
+  ramp in the TL3T matters more at higher speed, so compare the `est` and
+  `meas` rows after the first runs.
+* **Science:** soft and biological samples are viscoelastic. Results at 2 mm/s
+  can't be compared directly with data taken at 1 mm/s, so record the speed
+  (it's in `_meta.txt`).
+
+**Applied:**
+* `DEFAULT_STROKE_TIME_S` changed from 4.0 to 2.0, and `DEFAULT_DWELL_TIME_S`
+  from 4.0 to 2.0. Each move is now 2.35 s with no hold (the same shape as
+  before, twice as fast). A 5-cycle test now takes about 24 s instead of 44 s.
+  If you want to keep the 4 s per move with a hold at each end, set Time per
+  move back to 4.
+* `SAFETY_POLL_S` changed from 0.050 to 0.025.
+* The default sample name is now **"BioDesign Sample"**. Saved files use
+  `BioDesign_Sample_<date>_<time>`.
+* Settings saved by the previous version are migrated, so the new speed and name
+  defaults apply once. Any custom values you set from now on are still
+  remembered.
+* There are 4 new tests (26 in total). They cover the default speed and poll
+  distance, a full default-protocol run at 2x speed with no serial traffic during
+  moves, the overload overshoot at 2x speed, and the settings migration.
+
+**Bench check before real samples:** run a 4 mm stroke at 3200 steps/s in free
+air, then press Read position. If the controller reports the target within 20
+steps every time, and you hear no stalling, the motor keeps up. If it misses
+steps, the log will show `[Auto-Correct]` lines. In that case go back to 4 s.
