@@ -56,6 +56,14 @@ START_POSITION_TOLERANCE_STEPS = 40
 UNIPOLAR_FLOOR_V = 0.002
 # Warn when the tare voltage itself sits this close to the 0 V floor.
 TARE_FLOOR_WARN_V = 0.010
+# A unipolar 0-10 V amplifier cannot output a clearly negative voltage. A tare
+# below this means the amplifier is off, unplugged or wired to the wrong
+# channel / ground, so zeroing is refused (bench tares were 0.000-0.007 V).
+TARE_MIN_PLAUSIBLE_V = -0.100
+# The force cutoff trips only when the force stays above the limit for this
+# many consecutive raw samples (5 = 5 ms at 1 kHz = 16 steps at 3200 steps/s).
+# One noisy sample (e.g. stepper-driver interference) no longer trips it.
+SAFETY_MIN_SAMPLES = 5
 # Stiffness fit: only use samples above this fraction of the cycle's peak
 # force (ignores the non-contact / toe region).
 FIT_MIN_FORCE_FRACTION = 0.10

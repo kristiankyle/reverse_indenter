@@ -79,7 +79,8 @@ class FakeTask:
         self.ai_channels = types.SimpleNamespace(add_ai_voltage_chan=self._add)
         self.timing = types.SimpleNamespace(cfg_samp_clk_timing=self._timing)
         self.calls = []
-        self.blocks = [[0.10] * 50, [0.10] * 49 + [3.5], []]
+        self.blocks = [[0.10] * 50, [0.10] * 49 + [8.0], [0.10] * 47 + [3.5] * 3,
+                       [3.5] * 2 + [0.10] * 48, []]
         FakeTask.instances.append(self)
 
     def _add(self, ch, **kw):
@@ -128,11 +129,41 @@ def test_daq_stream_and_peak_safety(monkeypatch):
                        "samps_per_chan": 500000}) in task.calls
     v, f = daq.read_live()
     assert f == pytest.approx(0.0, abs=1e-9)
-    # one 3.5 V sample (~1720 g) in a block whose mean is ~37 g: must trip
-    with pytest.raises(hardware.ForceOverloadError):
+    # one 8 V sample (~4000 g) is noise, not force: must NOT trip
+    daq.read_live()
+    # 3.5 V (~1720 g) held for 3 + 2 = 5 samples across a block boundary: must trip
+    daq.read_live()
+    with pytest.raises(hardware.ForceOverloadError) as exc:
         daq.read_live()
+    assert "single-sample max" in str(exc.value)
     v, f = daq.read_live()   # empty block -> last value
     t, vv = daq.take_capture()
-    assert t.size == 100 and np.all(np.diff(t) > 0)
+    assert t.size == 200 and np.all(np.diff(t) > 0)
     daq.stop_stream()
     assert not daq.streaming
+
+
+class NegTask(FakeTask):
+    def read(self, number_of_samples_per_channel, timeout):
+        return [-1.9994] * number_of_samples_per_channel
+
+
+def test_tare_refuses_negative_voltage(monkeypatch):
+    fake_ni = types.SimpleNamespace(Task=NegTask, DaqError=RuntimeError)
+    monkeypatch.setattr(hardware, "nidaqmx", fake_ni)
+    monkeypatch.setattr(hardware, "AcquisitionType",
+                        types.SimpleNamespace(FINITE="F", CONTINUOUS="C"), raising=False)
+    monkeypatch.setattr(hardware, "TerminalConfiguration",
+                        types.SimpleNamespace(RSE="RSE"), raising=False)
+    daq = hardware.ForceDAQ()
+    with pytest.raises(hardware.DAQError, match="Zero refused"):
+        daq.tare_baseline()
+    assert not daq.is_tared
+
+
+def test_sustained_peak_ignores_lone_spikes():
+    daq = hardware.ForceDAQ()
+    k = config.SAFETY_MIN_SAMPLES
+    assert daq._sustained_peak_v(np.array([0.0, 9.0, 0.0, 9.0, 0.0])) == 0.0
+    daq._safety_tail = np.empty(0)
+    assert daq._sustained_peak_v(np.array([0.0] + [5.0] * k + [0.0])) == 5.0
