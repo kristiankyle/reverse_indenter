@@ -79,23 +79,35 @@ def test_halt_waits_for_port_held_by_other_thread():
     assert m.emergency_stopped
 
 
-def test_daq_safety_uses_block_peak_not_mean():
+def _spiky_daq(n_spike: int):
     world = SimWorld()
     daq = SimDAQ(world, force_cutoff_g=100.0)
     daq.tare_baseline()
     daq.start_stream()
-    # inject a 2 ms spike in an otherwise unloaded block
     orig = daq._read_new_samples
 
     def spiky():
         b = orig()
         if b.size:
             b = b.copy()
-            b[:2] += 300.0 / config.GRAMS_PER_VOLT
+            b[:n_spike] += 300.0 / config.GRAMS_PER_VOLT
         return b
 
     daq._read_new_samples = spiky
     time.sleep(0.05)
+    return daq
+
+
+def test_daq_safety_ignores_short_noise_spike():
+    # a 2 ms spike (shorter than SAFETY_MIN_SAMPLES) in an unloaded block is noise
+    daq = _spiky_daq(2)
+    v, f = daq.read_live(check_safety=True)
+    assert f < 100.0
+
+
+def test_daq_safety_trips_on_sustained_force_not_mean():
+    # a 6 ms rise trips even though the 50 ms block mean stays far below the cutoff
+    daq = _spiky_daq(config.SAFETY_MIN_SAMPLES + 1)
     with pytest.raises(ForceOverloadError):
         daq.read_live(check_safety=True)
 

@@ -566,7 +566,10 @@ class ReverseIndenterDashboard:
 
         def _done(v_zero: object) -> None:
             self.state.live_force_g = 0.0
-            self._enqueue_log(f"[Zero] Sensor zeroed at {v_zero:.5f} V.")
+            sd = self.daq.last_static_std
+            noise = (f" (noise {sd * 1000:.2f} mV = {sd * self.daq.grams_per_volt:.1f} g RMS)"
+                     if sd is not None else "")
+            self._enqueue_log(f"[Zero] Sensor zeroed at {v_zero:.5f} V{noise}.")
             if self.daq.tare_near_floor():
                 messagebox.showwarning(
                     "Sensor output at 0 V",

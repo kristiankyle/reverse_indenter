@@ -265,6 +265,8 @@ class ForceDAQ:
         self.last_block_t_mid: Optional[float] = None   # monotonic time of last block's centre
         self._task = None
         self._last_v: float = 0.0
+        self.last_static_std: Optional[float] = None    # noise of the last static read (V)
+        self._safety_tail: np.ndarray = np.empty(0)      # last raw samples, for the sustained check
         self._lock = threading.RLock()
         # Full-rate capture (optional): absolute sample timestamps (monotonic) + volts.
         self._stream_t0: float = 0.0
@@ -298,6 +300,7 @@ class ForceDAQ:
                     )
                     data = task.read(number_of_samples_per_channel=num_samples, timeout=5.0)
                     v_mean = float(np.mean(data))
+                    self.last_static_std = float(np.std(data))
                     self._last_v = v_mean
                     return v_mean
             except self._daq_exc() as exc:
@@ -306,6 +309,11 @@ class ForceDAQ:
     def tare_baseline(self) -> float:
         """Locks the unloaded 0.0 g reference voltage (must be called while unloaded)."""
         v_zero = self.read_static_voltage()
+        if v_zero < config.TARE_MIN_PLAUSIBLE_V:
+            raise DAQError(
+                f"Zero refused: the sensor reads {v_zero:.4f} V on {self.channel}. The UAB-3000 "
+                "output is 0-10 V, so a negative reading means the amplifier is off, unplugged, "
+                "or wired to the wrong DAQ input/ground. Fix the wiring, then zero again.")
         self.v_tare = v_zero
         self.is_tared = True
         return v_zero
@@ -338,6 +346,7 @@ class ForceDAQ:
         self.capture_enabled = capture
         self._cap_t = []
         self._cap_v = []
+        self._safety_tail = np.empty(0)
 
     def _read_new_samples(self) -> np.ndarray:
         """All samples acquired since the last call (may be empty)."""
@@ -357,8 +366,9 @@ class ForceDAQ:
     def read_live(self, check_safety: bool = True) -> Tuple[float, float]:
         """
         Returns (mean volts, mean force g) of the samples since the last call.
-        The safety check uses the block's peak force, so a spike between polls
-        still trips the cutoff. last_block_t_mid gives the block's centre time,
+        The safety check uses the highest force held for SAFETY_MIN_SAMPLES
+        consecutive samples, so a real rise between polls still trips the cutoff
+        but a single noisy sample does not. last_block_t_mid gives the block's centre time,
         so the engine can pair the mean force with the position at that moment
         (the old code paired it with the position at the end of the block).
         """
@@ -381,26 +391,53 @@ class ForceDAQ:
 
             if block.size:
                 v_now = float(np.mean(block))
-                v_peak = float(np.max(block))
+                v_spike = float(np.max(block))
                 self.last_clamped = bool(np.min(block) <= config.UNIPOLAR_FLOOR_V)
                 self._last_v = v_now
+                if self._task is None:
+                    v_held = v_now          # static read is already a 100-sample mean
+                else:
+                    v_held = self._sustained_peak_v(block)
             else:
-                v_now = v_peak = self._last_v
+                v_now = v_spike = v_held = self._last_v
 
         force_g = (v_now - self.v_tare) * self.grams_per_volt
-        peak_g = (v_peak - self.v_tare) * self.grams_per_volt
+        held_g = (v_held - self.v_tare) * self.grams_per_volt
+        spike_g = (v_spike - self.v_tare) * self.grams_per_volt
 
         if check_safety:
-            if peak_g >= config.ABSOLUTE_MAX_FORCE_G:
+            detail = (f"held for {config.SAFETY_MIN_SAMPLES} ms; block mean {force_g:.1f} g, "
+                      f"single-sample max {spike_g:.1f} g, raw {v_spike:.4f} V, "
+                      f"zero {self.v_tare:.4f} V")
+            if held_g >= config.ABSOLUTE_MAX_FORCE_G:
                 raise ForceOverloadError(
-                    f"CRITICAL OVERLOAD: {peak_g:.1f} g >= {config.ABSOLUTE_MAX_FORCE_G:.1f} g!"
+                    f"CRITICAL OVERLOAD: {held_g:.1f} g >= {config.ABSOLUTE_MAX_FORCE_G:.1f} g! "
+                    f"({detail})"
                 )
-            if peak_g >= self.force_cutoff_g:
+            if held_g >= self.force_cutoff_g:
                 raise ForceOverloadError(
-                    f"Force safety cutoff reached: {peak_g:.1f} g >= {self.force_cutoff_g:.1f} g."
+                    f"Force safety cutoff reached: {held_g:.1f} g >= {self.force_cutoff_g:.1f} g "
+                    f"({detail})."
                 )
 
         return v_now, force_g
+
+    def _sustained_peak_v(self, block: np.ndarray) -> float:
+        """
+        Highest voltage held for SAFETY_MIN_SAMPLES consecutive samples (the max of a
+        rolling minimum), carried across block boundaries. A lone spike is ignored;
+        a real force rise trips at most SAFETY_MIN_SAMPLES ms late.
+        """
+        k = max(1, int(config.SAFETY_MIN_SAMPLES))
+        seq = np.concatenate([self._safety_tail, block]) if self._safety_tail.size else block
+        self._safety_tail = seq[-(k - 1):].copy() if k > 1 else np.empty(0)
+        if seq.size < k:
+            return float(np.min(seq))
+        n = seq.size - k + 1
+        mins = seq[:n].copy()
+        for j in range(1, k):          # rolling minimum; works on any numpy version
+            np.minimum(mins, seq[j:j + n], out=mins)
+        return float(np.max(mins))
 
     def take_capture(self) -> Tuple[np.ndarray, np.ndarray]:
         """Returns and clears the full-rate capture: (monotonic times, volts)."""
