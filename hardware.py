@@ -53,6 +53,10 @@ class DAQError(RuntimeError):
     """Raised on NI-DAQmx acquisition failures."""
 
 
+class SensorSignalError(RuntimeError):
+    """The force input reads a voltage the amplifier cannot produce."""
+
+
 class ForceOverloadError(RuntimeError):
     """Raised when live compression force exceeds the safety limit."""
 
@@ -395,11 +399,11 @@ class ForceDAQ:
                 self.last_clamped = bool(np.min(block) <= config.UNIPOLAR_FLOOR_V)
                 self._last_v = v_now
                 if self._task is None:
-                    v_held = v_now          # static read is already a 100-sample mean
+                    v_held = v_low = v_now  # static read is already a 100-sample mean
                 else:
-                    v_held = self._sustained_peak_v(block)
+                    v_held, v_low = self._sustained_extremes_v(block)
             else:
-                v_now = v_spike = v_held = self._last_v
+                v_now = v_spike = v_held = v_low = self._last_v
 
         force_g = (v_now - self.v_tare) * self.grams_per_volt
         held_g = (v_held - self.v_tare) * self.grams_per_volt
@@ -409,6 +413,13 @@ class ForceDAQ:
             detail = (f"held for {config.SAFETY_MIN_SAMPLES} ms; block mean {force_g:.1f} g, "
                       f"single-sample max {spike_g:.1f} g, raw {v_spike:.4f} V, "
                       f"zero {self.v_tare:.4f} V")
+            if v_low < config.SIGNAL_LOST_BELOW_V:
+                raise SensorSignalError(
+                    f"Force sensor signal lost: raw input held at {v_low:.4f} V on "
+                    f"{self.channel}. The UAB-3000 output is 0-10 V, so the input is "
+                    "floating (loose wire, amplifier off or wrong terminal). The force "
+                    "cutoff cannot protect the sample like this, so the move was stopped."
+                )
             if held_g >= config.ABSOLUTE_MAX_FORCE_G:
                 raise ForceOverloadError(
                     f"CRITICAL OVERLOAD: {held_g:.1f} g >= {config.ABSOLUTE_MAX_FORCE_G:.1f} g! "
@@ -422,22 +433,28 @@ class ForceDAQ:
 
         return v_now, force_g
 
-    def _sustained_peak_v(self, block: np.ndarray) -> float:
+    def _sustained_extremes_v(self, block: np.ndarray) -> Tuple[float, float]:
         """
-        Highest voltage held for SAFETY_MIN_SAMPLES consecutive samples (the max of a
-        rolling minimum), carried across block boundaries. A lone spike is ignored;
-        a real force rise trips at most SAFETY_MIN_SAMPLES ms late.
+        (highest, lowest) voltage held for SAFETY_MIN_SAMPLES consecutive samples,
+        carried across block boundaries. A lone spike is ignored; a real change is
+        caught at most SAFETY_MIN_SAMPLES ms late.
         """
         k = max(1, int(config.SAFETY_MIN_SAMPLES))
         seq = np.concatenate([self._safety_tail, block]) if self._safety_tail.size else block
         self._safety_tail = seq[-(k - 1):].copy() if k > 1 else np.empty(0)
         if seq.size < k:
-            return float(np.min(seq))
+            mid = float(np.median(seq))
+            return mid, mid
         n = seq.size - k + 1
-        mins = seq[:n].copy()
-        for j in range(1, k):          # rolling minimum; works on any numpy version
-            np.minimum(mins, seq[j:j + n], out=mins)
-        return float(np.max(mins))
+        lo = seq[:n].copy()    # rolling minimum
+        hi = seq[:n].copy()    # rolling maximum
+        for j in range(1, k):  # works on any numpy version
+            np.minimum(lo, seq[j:j + n], out=lo)
+            np.maximum(hi, seq[j:j + n], out=hi)
+        return float(np.max(lo)), float(np.min(hi))
+
+    def _sustained_peak_v(self, block: np.ndarray) -> float:
+        return self._sustained_extremes_v(block)[0]
 
     def take_capture(self) -> Tuple[np.ndarray, np.ndarray]:
         """Returns and clears the full-rate capture: (monotonic times, volts)."""

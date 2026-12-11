@@ -167,3 +167,16 @@ def test_sustained_peak_ignores_lone_spikes():
     assert daq._sustained_peak_v(np.array([0.0, 9.0, 0.0, 9.0, 0.0])) == 0.0
     daq._safety_tail = np.empty(0)
     assert daq._sustained_peak_v(np.array([0.0] + [5.0] * k + [0.0])) == 5.0
+
+
+def test_floating_input_stops_monitored_reads():
+    daq = hardware.ForceDAQ()
+    daq._task = object()          # pretend a stream is running
+    daq.v_tare = 0.1687
+    blocks = [np.full(50, 0.17), np.r_[np.full(48, 0.17), [-3.0] * 2], np.full(50, -2.3)]
+    daq._read_new_samples = lambda: blocks.pop(0)
+    daq.read_live()               # normal
+    daq.read_live()               # 2-sample dip: noise, ignored
+    with pytest.raises(hardware.SensorSignalError, match="signal lost"):
+        daq.read_live()
+    daq._task = None
