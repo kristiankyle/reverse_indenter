@@ -60,6 +60,9 @@ TARE_FLOOR_WARN_V = 0.010
 # below this means the amplifier is off, unplugged or wired to the wrong
 # channel / ground, so zeroing is refused (bench tares were 0.000-0.007 V).
 TARE_MIN_PLAUSIBLE_V = -0.100
+# While force is monitored, a raw voltage held below this for SAFETY_MIN_SAMPLES
+# means the input is floating, so the force cutoff cannot work: stop the move.
+SIGNAL_LOST_BELOW_V = -0.100
 # The force cutoff trips only when the force stays above the limit for this
 # many consecutive raw samples (5 = 5 ms at 1 kHz = 16 steps at 3200 steps/s).
 # One noisy sample (e.g. stepper-driver interference) no longer trips it.
